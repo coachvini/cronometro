@@ -79,11 +79,21 @@
         border:none;
         background:none;
         color:inherit;
+        transition:transform .13s ease, box-shadow .13s ease;
       }
       button:focus{ outline:none; }
-      button:focus-visible, button.focus-ring{
-        outline:4px solid var(--yellow);
-        outline-offset:3px;
+      /* Foco bem destacado para o controle da TV: anel amarelo grosso com
+         um respiro preto em volta, para aparecer tanto nos botões escuros
+         quanto nos amarelos, e o botão com foco cresce um pouco. Vale para
+         o foco de teclado (:focus-visible) e para a classe .tv-focus, que
+         o JS aplica a qualquer botão que receba foco, inclusive quando o
+         foco anda pelas setas do controle. */
+      button:focus-visible, button.tv-focus{
+        outline:none;
+        box-shadow:0 0 0 3px #000, 0 0 0 9px var(--yellow);
+        transform:scale(1.07);
+        position:relative;
+        z-index:6;
       }
       .view{ position:absolute; inset:0; display:none; overflow:hidden; }
       .view.active{ display:flex; flex-direction:column; }
@@ -290,6 +300,7 @@
       }
       @media (prefers-reduced-motion: reduce){
         .progress-fill{ transition:none; }
+        button{ transition:none; }
       }
     </style>
   </head>
@@ -901,7 +912,23 @@
         updateClock();
         setInterval(updateClock, 15000);
 
-        /* ---------- D-pad spatial navigation ---------- */
+        /* ---------- Navegação pelo controle da TV (D-pad) ----------
+           As setas movem o foco de botão em botão na tela visível
+           (navegação espacial), o OK/Enter confirma o botão com foco e o
+           Voltar retorna à tela anterior. O mouse continua funcionando
+           como sempre: clicar foca o botão, e o destaque amarelo segue o
+           foco, venha ele do controle, do teclado ou do mouse. */
+        document.addEventListener("focusin", function(e){
+          if (!e.target || e.target.tagName !== "BUTTON") return;
+          document.querySelectorAll("button.tv-focus").forEach(function(b){
+            if (b !== e.target) b.classList.remove("tv-focus");
+          });
+          e.target.classList.add("tv-focus");
+        });
+        document.addEventListener("focusout", function(e){
+          if (e.target && e.target.classList) e.target.classList.remove("tv-focus");
+        });
+
         function focusables(){
           var view = document.querySelector(".view.active");
           if (!view) return [];
@@ -909,11 +936,41 @@
             return el.offsetParent !== null || el === document.activeElement;
           });
         }
+        /* Voltar a partir do cronômetro cai na configuração, com os tempos
+           já escolhidos mantidos, para corrigir e reiniciar rápido. */
+        function backToSetup(){
+          stopTicking();
+          if (state.doneTimer) { clearTimeout(state.doneTimer); state.doneTimer = null; }
+          state.paused = false;
+          els.btnPause.textContent = "Pausar";
+          els.pausedBanner.classList.remove("on");
+          releaseWake();
+          showView("setup");
+          focusEl(document.getElementById("btn-start"));
+        }
+        function goBack(){
+          if (state.view === "setup") { goIdle(); }
+          else if (state.view === "timer") { backToSetup(); }
+        }
         document.addEventListener("keydown", function(e){
           var key = e.key;
-          if (key === "Escape") {
-            if (state.view === "setup") { e.preventDefault(); goIdle(); }
-            else if (state.view === "timer") { e.preventDefault(); goIdle(); }
+          /* Alguns navegadores de TV não preenchem e.key: usa o código */
+          if (!key || key === "Unidentified") {
+            var byCode = { 37:"ArrowLeft", 38:"ArrowUp", 39:"ArrowRight", 40:"ArrowDown", 13:"Enter", 8:"Backspace", 27:"Escape", 461:"Escape", 10009:"Escape" };
+            key = byCode[e.keyCode || e.which || 0] || key;
+          }
+          /* Voltar do controle: cada marca de TV manda uma tecla, cobre todas */
+          if (key === "Escape" || key === "Backspace" || key === "BrowserBack" || key === "GoBack") {
+            if (state.view !== "idle") { e.preventDefault(); goBack(); }
+            return;
+          }
+          /* OK/Enter do controle: confirma o botão que está com foco */
+          if (key === "Enter") {
+            var act = document.activeElement;
+            if (act && act.tagName === "BUTTON" && focusables().indexOf(act) !== -1) {
+              e.preventDefault();
+              act.click();
+            }
             return;
           }
           if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(key) === -1) return;
