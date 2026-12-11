@@ -598,6 +598,22 @@
            Mede a janela de verdade e dimensiona o palco em pixels, então
            nada sobra para rolar: o quadro inteiro sempre cabe na tela. */
         var stageEl = document.getElementById("stage");
+        var stageW = 0, stageH = 0;
+        /* Tamanho do relógio aplicado em pixels pelo JS, na mesma
+           proporção que já funciona no celular e no aparelhinho Android:
+           40% da altura do quadro (25% no FIM!). É exatamente o valor que
+           a regra moderna do CSS calculava, então onde já está certo nada
+           muda. A diferença é que pixel é uma linguagem que o navegador
+           antigo da LG entende: lá, a regra moderna era ignorada ou
+           aplicada errada e o relógio caía para o tamanho pequeno do
+           texto comum, bem no meio da tela, mesmo com a reserva em vw.
+           Como o tamanho vai direto no elemento, nenhuma regra do CSS
+           consegue derrubar ele. */
+        function applyBigTimeSize(){
+          if (!stageH) return;
+          var ratio = state.phase === "done" ? 0.25 : 0.40;
+          try { els.bigTime.style.fontSize = (stageH * ratio) + "px"; } catch(e) {}
+        }
         function fitStage(){
           var w = window.innerWidth, h = window.innerHeight;
           if (window.visualViewport) { w = window.visualViewport.width; h = window.visualViewport.height; }
@@ -617,11 +633,13 @@
           }
           stageEl.style.width = sw + "px";
           stageEl.style.height = sh + "px";
-          stageEl.style.setProperty("--sh", sh + "px");
+          stageW = sw; stageH = sh;
+          applyBigTimeSize();
+          try { stageEl.style.setProperty("--sh", sh + "px"); } catch(e) {}
           /* --shc é a altura do quadro com teto de 600px: é o que os
              tamanhos de reserva do CSS usam, para o texto não estourar
              numa TV grande onde o clamp moderno seguraria o tamanho. */
-          stageEl.style.setProperty("--shc", Math.min(sh, 600) + "px");
+          try { stageEl.style.setProperty("--shc", Math.min(sh, 600) + "px"); } catch(e) {}
         }
         fitStage();
         window.addEventListener("resize", fitStage);
@@ -999,6 +1017,7 @@
           }
           var cls = state.phase === "done" ? "done" : state.phase;
           els.bigTime.className = "big-time " + cls;
+          applyBigTimeSize();
           els.phasePill.className = "phase-pill " + cls;
           els.phasePill.textContent = phaseLabel();
           els.timerRound.innerHTML = state.phase === "done"
