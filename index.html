@@ -89,9 +89,14 @@
            vem o tamanho simples, que ele entende, e depois o moderno, que
            vale onde existe. O JS ainda mede a tela e trava o quadro em
            pixels, então o 16:9 se mantém em qualquer aparelho. */
+        /* --sh fica só em 100vh aqui, sem linha com min() depois: no
+           navegador antigo da LG essa linha envenenava a variável, todo
+           calc(var(--sh) ...) virava inválido na hora de aplicar e o
+           relógio herdava o tamanho pequeno do texto comum, bem no meio
+           da tela. O JS troca --sh pela altura real do quadro em pixels,
+           e onde ele não consegue trocar, 100vh já é a altura da TV. */
         --sh:100vh;
         --shc:100vh;
-        --sh:min(56.25vw, 100vh);
         width:100vw;
         height:100vh;
         width:min(100vw, 177.78vh);
@@ -286,8 +291,15 @@
       .big-time{
         flex:1; min-height:0; display:flex; align-items:center; justify-content:center;
         font-family:"Barlow Condensed", sans-serif; font-weight:800;
-        /* Limitado pela largura E pela altura do quadro: nunca corta */
-        font-size:calc(var(--sh) * 0.40); font-size:min(27cqw, calc(var(--sh) * 0.40));
+        /* Igual ao modelo genérico no navegador antigo da LG: primeiro o
+           tamanho simples em vw, que ele entende e que já nasce enorme na
+           TV, e só depois o tamanho moderno limitado pela largura e pela
+           altura do quadro. Nada de calc(var(--sh) ...) no meio: no
+           navegador antigo essa linha passava na leitura, ganhava das
+           outras e só quebrava na hora de aplicar, derrubando o relógio
+           para o tamanho pequeno herdado. A linha moderna, quando não é
+           entendida, é descartada na leitura e a simples é a que vale. */
+        font-size:19vw; font-size:min(27cqw, calc(var(--sh) * 0.40));
         line-height:.95; letter-spacing:.01em;
         font-variant-numeric:tabular-nums;
         text-align:center;
@@ -295,7 +307,14 @@
       .big-time.work{ color:#fff; }
       .big-time.prep{ color:var(--yellow); }
       .big-time.rest{ color:var(--blue); }
-      .big-time.done{ color:var(--yellow); font-size:calc(var(--sh) * 0.25); font-size:min(16cqw, calc(var(--sh) * 0.25)); }
+      .big-time.done{ color:var(--yellow); font-size:12vw; font-size:min(16cqw, calc(var(--sh) * 0.25)); }
+      /* Celular em pé: o quadro gira e abre deitado, então o relógio se
+         mede pela altura da tela, igual ao modelo genérico, para continuar
+         enorme sem sair do quadro. */
+      @media (orientation: portrait){
+        .big-time{ font-size:19vh; font-size:min(27cqw, calc(var(--sh) * 0.40)); }
+        .big-time.done{ font-size:12vh; font-size:min(16cqw, calc(var(--sh) * 0.25)); }
+      }
       .progress-track{
         height:calc(var(--shc) * 0.028); height:clamp(8px, calc(var(--sh) * 0.028), 16px); border-radius:999px; background:var(--panel-2);
         overflow:hidden; border:1px solid var(--line);
