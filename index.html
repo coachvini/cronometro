@@ -42,7 +42,9 @@
         --red:#ff5147;
         --radius:14px;
       }
-      *{ box-sizing:border-box; }
+      /* Sem setinha de mouse em lugar nenhum: na TV quem navega é o
+         controle, pulando de botão em botão com o anel amarelo. */
+      *{ box-sizing:border-box; cursor:none !important; }
       html,body{ height:100%; overflow:hidden; }
       body{
         margin:0;
@@ -74,7 +76,7 @@
       }
       button{
         font-family:inherit;
-        cursor:pointer;
+        cursor:none;
         min-height:44px;
         border:none;
         background:none;
@@ -631,14 +633,35 @@
         });
         ensureAudio();
 
-        /* ---------- Views ---------- */
+        /* ---------- Views e foco do controle ----------
+           Toda troca de tela já cai com o foco no primeiro botão da tela
+           nova, com o anel amarelo visível, sem precisar clicar em nada:
+           propaganda -> configuração, configuração -> cronômetro e
+           voltando. O foco nunca fica solto: se ele sair dos botões, o
+           vigia mais abaixo devolve o foco para um botão visível da tela
+           atual (o último usado nela, ou o primeiro). */
+        var lastFocusedBtn = null;
+        function focusEl(el){
+          if (!el) return;
+          lastFocusedBtn = el;
+          document.querySelectorAll("button.tv-focus").forEach(function(b){
+            if (b !== el) b.classList.remove("tv-focus");
+          });
+          el.classList.add("tv-focus");
+          try { el.focus({ preventScroll: true }); }
+          catch(e) { el.focus(); }
+        }
+        function focusFirstButton(){
+          var items = focusables();
+          if (items.length) focusEl(items[0]);
+        }
         function showView(name){
           state.view = name;
           els.idle.classList.toggle("active", name === "idle");
           els.setup.classList.toggle("active", name === "setup");
           els.timer.classList.toggle("active", name === "timer");
+          focusFirstButton();
         }
-        function focusEl(el){ if (el) { el.focus(); } }
 
         function goIdle(){
           stopTicking();
@@ -646,7 +669,6 @@
           releaseWake();
           showView("idle");
           startAds();
-          focusEl(document.getElementById("btn-open-timer"));
         }
 
         /* ---------- Setup ---------- */
@@ -666,7 +688,6 @@
           stopAds();
           setMode(mode || state.mode || "amrap");
           showView("setup");
-          focusEl(document.getElementById("tab-" + state.mode));
         }
         function renderCfg(){
           document.getElementById("val-workMin").textContent = state.cfg.workMin;
@@ -719,7 +740,6 @@
           showView("timer");
           requestWake();
           setPhase("prep", PREP_SEC);
-          focusEl(els.btnPause);
         }
 
         function setPhase(phase, durSec){
@@ -913,13 +933,39 @@
         setInterval(updateClock, 15000);
 
         /* ---------- Navegação pelo controle da TV (D-pad) ----------
-           As setas movem o foco de botão em botão na tela visível
-           (navegação espacial), o OK/Enter confirma o botão com foco e o
-           Voltar retorna à tela anterior. O mouse continua funcionando
-           como sempre: clicar foca o botão, e o destaque amarelo segue o
-           foco, venha ele do controle, do teclado ou do mouse. */
+           As setas (cima, baixo, esquerda, direita) movem o foco de botão
+           em botão pela posição real deles na tela visível, o OK/Enter
+           confirma o botão com foco, o Voltar retorna à tela anterior e
+           Tab / Shift+Tab também andam pelo foco. O cursor do mouse fica
+           escondido (cursor: none) e o anel amarelo mostra onde o foco
+           está. O foco nunca se perde: assim que a página abre ele já cai
+           no botão Iniciar cronômetro, toda troca de tela foca o primeiro
+           botão da tela nova e, se o foco sair dos botões por qualquer
+           motivo (clique fora, navegador da TV roubando o foco), ele volta
+           sozinho para um botão visível da tela atual. */
+        function focusables(){
+          var view = document.querySelector(".view.active");
+          if (!view) return [];
+          return Array.prototype.slice.call(view.querySelectorAll("button")).filter(function(el){
+            return !el.disabled && el.getClientRects().length > 0;
+          });
+        }
+        /* Devolve o foco para um botão visível da tela atual se ele tiver
+           se perdido: volta para o último botão usado nesta tela, ou para
+           o primeiro dela. Se o foco já está num botão visível, não mexe. */
+        function ensureFocus(){
+          var items = focusables();
+          if (!items.length) return;
+          var act = document.activeElement;
+          if (act && items.indexOf(act) !== -1) {
+            if (!act.classList.contains("tv-focus")) focusEl(act);
+            return;
+          }
+          focusEl(lastFocusedBtn && items.indexOf(lastFocusedBtn) !== -1 ? lastFocusedBtn : items[0]);
+        }
         document.addEventListener("focusin", function(e){
           if (!e.target || e.target.tagName !== "BUTTON") return;
+          lastFocusedBtn = e.target;
           document.querySelectorAll("button.tv-focus").forEach(function(b){
             if (b !== e.target) b.classList.remove("tv-focus");
           });
@@ -927,15 +973,27 @@
         });
         document.addEventListener("focusout", function(e){
           if (e.target && e.target.classList) e.target.classList.remove("tv-focus");
+          /* Se o foco não foi para outro botão da tela, traz de volta já */
+          setTimeout(ensureFocus, 0);
         });
-
-        function focusables(){
-          var view = document.querySelector(".view.active");
-          if (!view) return [];
-          return Array.prototype.slice.call(view.querySelectorAll("button")).filter(function(el){
-            return el.offsetParent !== null || el === document.activeElement;
-          });
-        }
+        /* Vigia do foco: alguns navegadores de TV tiram o foco da página
+           sem avisar. Conferindo de tempos em tempos, o anel amarelo
+           nunca some da tela. */
+        setInterval(ensureFocus, 400);
+        window.addEventListener("focus", ensureFocus);
+        document.addEventListener("visibilitychange", function(){
+          if (!document.hidden) ensureFocus();
+        });
+        /* Clicar ou tocar fora dos botões não pode derrubar o foco */
+        ["pointerdown", "mousedown", "touchstart"].forEach(function(evt){
+          document.addEventListener(evt, function(e){
+            var t = e.target;
+            if (!t || !t.closest || !t.closest("button")) {
+              e.preventDefault();
+              ensureFocus();
+            }
+          }, { passive: false });
+        });
         /* Voltar a partir do cronômetro cai na configuração, com os tempos
            já escolhidos mantidos, para corrigir e reiniciar rápido. */
         function backToSetup(){
@@ -946,7 +1004,6 @@
           els.pausedBanner.classList.remove("on");
           releaseWake();
           showView("setup");
-          focusEl(document.getElementById("btn-start"));
         }
         function goBack(){
           if (state.view === "setup") { goIdle(); }
@@ -954,31 +1011,54 @@
         }
         document.addEventListener("keydown", function(e){
           var key = e.key;
-          /* Alguns navegadores de TV não preenchem e.key: usa o código */
+          /* Alguns navegadores de TV não preenchem e.key: usa o código.
+             461 é o Voltar da LG, 10009 o Return da Samsung, 4 o Voltar
+             do Android TV. */
           if (!key || key === "Unidentified") {
-            var byCode = { 37:"ArrowLeft", 38:"ArrowUp", 39:"ArrowRight", 40:"ArrowDown", 13:"Enter", 8:"Backspace", 27:"Escape", 461:"Escape", 10009:"Escape" };
+            var byCode = { 37:"ArrowLeft", 38:"ArrowUp", 39:"ArrowRight", 40:"ArrowDown", 13:"Enter", 9:"Tab", 8:"Backspace", 27:"Escape", 4:"Escape", 461:"Escape", 10009:"Escape" };
             key = byCode[e.keyCode || e.which || 0] || key;
           }
+          /* Apelidos que alguns controles mandam no lugar do padrão */
+          var aliases = { Up:"ArrowUp", Down:"ArrowDown", Left:"ArrowLeft", Right:"ArrowRight", Select:"Enter", OK:"Enter" };
+          if (aliases[key]) key = aliases[key];
           /* Voltar do controle: cada marca de TV manda uma tecla, cobre todas */
-          if (key === "Escape" || key === "Backspace" || key === "BrowserBack" || key === "GoBack") {
+          if (key === "Escape" || key === "Backspace" || key === "BrowserBack" || key === "GoBack" || key === "XF86Back") {
             if (state.view !== "idle") { e.preventDefault(); goBack(); }
             return;
           }
-          /* OK/Enter do controle: confirma o botão que está com foco */
+          /* Tab e Shift+Tab andam pelo foco, em círculo, só dentro da
+             tela visível, sem nunca escapar para fora da página. */
+          if (key === "Tab") {
+            e.preventDefault();
+            var tabItems = focusables();
+            if (!tabItems.length) return;
+            var tabIdx = tabItems.indexOf(document.activeElement);
+            if (tabIdx === -1) { focusEl(tabItems[0]); return; }
+            var step = e.shiftKey ? -1 : 1;
+            focusEl(tabItems[(tabIdx + step + tabItems.length) % tabItems.length]);
+            return;
+          }
+          /* OK/Enter do controle: confirma o botão que está com foco.
+             Se o foco tiver se perdido, primeiro ele volta para um botão
+             visível, para o OK nunca confirmar algo invisível. */
           if (key === "Enter") {
+            e.preventDefault();
             var act = document.activeElement;
             if (act && act.tagName === "BUTTON" && focusables().indexOf(act) !== -1) {
-              e.preventDefault();
               act.click();
+            } else {
+              ensureFocus();
             }
             return;
           }
           if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(key) === -1) return;
+          /* Seta é sempre nossa: nunca deixa o navegador rolar a página
+             nem mover uma setinha de mouse pela tela. */
+          e.preventDefault();
           var items = focusables();
           if (!items.length) return;
           var current = document.activeElement;
           if (!current || items.indexOf(current) === -1) {
-            e.preventDefault();
             focusEl(items[0]);
             return;
           }
@@ -999,11 +1079,22 @@
             var score = primary + secondary * 2.2;
             if (score < bestScore) { bestScore = score; best = el; }
           });
-          if (best) { e.preventDefault(); focusEl(best); }
+          /* Sem botão naquela direção, o foco fica onde está */
+          if (best) focusEl(best);
         });
 
-        /* Start focused on the primary control */
+        /* Assim que a página abre, o foco já cai no botão Iniciar
+           cronômetro, com o anel amarelo visível, sem precisar clicar.
+           Repete no load e no quadro seguinte, porque alguns navegadores
+           de TV só aceitam o foco depois que a página termina de abrir;
+           o vigia do foco cobre qualquer perda depois disso. */
         focusEl(document.getElementById("btn-open-timer"));
+        if (window.requestAnimationFrame) {
+          requestAnimationFrame(function(){ ensureFocus(); });
+        }
+        window.addEventListener("load", function(){
+          if (state.view === "idle") focusEl(document.getElementById("btn-open-timer"));
+        });
         startAds();
       })();
     </script>
