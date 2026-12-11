@@ -819,17 +819,40 @@
             if (stepId === lastStepId && nowMs - lastStepAt < 180) return;
             lastStepId = stepId;
             lastStepAt = nowMs;
-            var lim = LIMITS[key];
-            /* Segundos: passo travado em 5, sem depender da tabela. */
-            var step = (key === "workSec" || key === "restSec") ? SEC_STEP : lim.step;
-            var next = state.cfg[key] + dir * step;
-            if (next < lim.min) next = lim.min;
-            if (next > lim.max) next = lim.max;
-            if (key === "workMin" || key === "workSec") {
-              var w = (key === "workMin" ? next * 60 + state.cfg.workSec : state.cfg.workMin * 60 + next);
-              if (w < 10) return;
+            if (key === "rounds") {
+              var limR = LIMITS.rounds;
+              var nextR = state.cfg.rounds + dir * limR.step;
+              if (nextR < limR.min) nextR = limR.min;
+              if (nextR > limR.max) nextR = limR.max;
+              state.cfg.rounds = nextR;
+              renderCfg();
+              return;
             }
-            state.cfg[key] = next;
+            /* Trabalho e descanso andam pelo tempo total, não por campo
+               solto. Era o campo solto que prendia o trabalho em 1:00:
+               diminuir os minutos de 1 para 0 com os segundos em 00 caía
+               na trava de mínimo de 10 segundos e o clique era ignorado,
+               então não dava para montar treino de 0:45 nos três modos.
+               Pelo total, os dois caminhos funcionam: diminuir os
+               minutos de 1:00 cai no mínimo de 0:10 e os segundos sobem
+               de 5 em 5 até 0:45, e diminuir os segundos de 1:00 empresta
+               do minuto e vai para 0:55. Subir os segundos de 0:55 vira
+               1:00 do mesmo jeito. Descanso pode zerar, trabalho não
+               desce de 10 segundos. */
+            var isWork = (key === "workMin" || key === "workSec");
+            var isMin = (key === "workMin" || key === "restMin");
+            var minKey = isWork ? "workMin" : "restMin";
+            var secKey = isWork ? "workSec" : "restSec";
+            if (isMin && dir < 0 && state.cfg[minKey] <= 0) return;
+            if (isMin && dir > 0 && state.cfg[minKey] >= LIMITS[minKey].max) return;
+            var totalSec = state.cfg[minKey] * 60 + state.cfg[secKey];
+            totalSec += dir * (isMin ? 60 : SEC_STEP);
+            var minTotal = isWork ? 10 : 0;
+            var maxTotal = LIMITS[minKey].max * 60 + LIMITS[secKey].max;
+            if (totalSec < minTotal) totalSec = minTotal;
+            if (totalSec > maxTotal) totalSec = maxTotal;
+            state.cfg[minKey] = Math.floor(totalSec / 60);
+            state.cfg[secKey] = totalSec % 60;
             renderCfg();
           });
         });
