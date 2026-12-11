@@ -634,30 +634,41 @@
            toques, os bips do 3, 2, 1 e o da troca sempre encontram o som
            liberado. Também tenta liberar já na abertura, para TVs que
            permitem. */
+        /* Áudio nunca pode derrubar o cronômetro: no navegador antigo da
+           TV LG a preparação contava normal, mas qualquer erro de som na
+           troca de fase interrompia a transição e a tela congelava em
+           00:00 já no trabalho, volta 1. Por isso todo o caminho do bip
+           fica contido em try/catch: se o som falhar, o tempo continua
+           correndo do mesmo jeito. */
         var audioCtx = null;
         function ensureAudio(){
-          if (!audioCtx) {
-            try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) { audioCtx = null; }
-          }
-          if (audioCtx && audioCtx.state === "suspended") {
-            var p = audioCtx.resume();
-            if (p && p.catch) { p.catch(function(){}); }
-          }
+          try {
+            if (!audioCtx) {
+              var AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) audioCtx = new AC();
+            }
+            if (audioCtx && audioCtx.state === "suspended") {
+              var p = audioCtx.resume();
+              if (p && p.catch) { p.catch(function(){}); }
+            }
+          } catch(e) { audioCtx = null; }
           primeBeepAudio();
         }
         function beep(freq, dur, delay, vol){
           if (!audioCtx || audioCtx.state !== "running") return false;
-          var t = audioCtx.currentTime + (delay || 0);
-          var osc = audioCtx.createOscillator();
-          var gain = audioCtx.createGain();
-          osc.type = "square";
-          osc.frequency.value = freq;
-          gain.gain.setValueAtTime(0.0001, t);
-          gain.gain.exponentialRampToValueAtTime((vol || 0.5) * 0.6, t + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-          osc.connect(gain); gain.connect(audioCtx.destination);
-          osc.start(t); osc.stop(t + dur + 0.05);
-          return true;
+          try {
+            var t = audioCtx.currentTime + (delay || 0);
+            var osc = audioCtx.createOscillator();
+            var gain = audioCtx.createGain();
+            osc.type = "square";
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime((vol || 0.5) * 0.6, t + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(t); osc.stop(t + dur + 0.05);
+            return true;
+          } catch(e) { return false; }
         }
         /* WAV do bip, montado em memória, para a via do elemento <audio> */
         function beepWavUrl(freq, durSec, vol){
@@ -677,20 +688,29 @@
           }
           return URL.createObjectURL(new Blob([data], { type: "audio/wav" }));
         }
-        var BEEP_SHORT_URL = beepWavUrl(880, 0.15, 0.9);
-        var BEEP_STRONG_URL = beepWavUrl(1174, 0.55, 1);
+        /* Se o navegador antigo não souber montar o WAV em memória, os
+           endereços ficam vazios e o bip sai só pelo WebAudio, sem
+           derrubar o resto da página na abertura. */
+        var BEEP_SHORT_URL = null, BEEP_STRONG_URL = null;
+        try {
+          BEEP_SHORT_URL = beepWavUrl(880, 0.15, 0.9);
+          BEEP_STRONG_URL = beepWavUrl(1174, 0.55, 1);
+        } catch(e) { BEEP_SHORT_URL = null; BEEP_STRONG_URL = null; }
         var beepAudio = null, beepPrimed = false;
         function primeBeepAudio(){
-          if (beepPrimed) return;
-          if (!beepAudio) { beepAudio = new Audio(); beepAudio.preload = "auto"; }
-          beepAudio.src = BEEP_SHORT_URL;
-          beepAudio.volume = 0;
-          var p = beepAudio.play();
-          if (p && p.then) {
-            p.then(function(){ beepAudio.pause(); beepAudio.currentTime = 0; beepPrimed = true; }).catch(function(){});
-          } else { beepPrimed = true; }
+          if (beepPrimed || !BEEP_SHORT_URL) return;
+          try {
+            if (!beepAudio) { beepAudio = new Audio(); beepAudio.preload = "auto"; }
+            beepAudio.src = BEEP_SHORT_URL;
+            beepAudio.volume = 0;
+            var p = beepAudio.play();
+            if (p && p.then) {
+              p.then(function(){ try { beepAudio.pause(); beepAudio.currentTime = 0; } catch(e){} beepPrimed = true; }).catch(function(){});
+            } else { beepPrimed = true; }
+          } catch(e) { /* sem bip pela via do elemento, o tempo segue */ }
         }
         function beepViaAudio(url){
+          if (!url) return;
           try {
             var a = beepAudio || new Audio();
             beepAudio = a;
@@ -850,8 +870,15 @@
           startTicking();
         }
 
+        /* Um único setInterval para o treino inteiro, do começo ao fim:
+           ele nunca é desarmado nem recriado na troca de fase, então a
+           contagem não tem como morrer na passagem da preparação para o
+           trabalho, como acontecia na TV LG, onde a tela congelava em
+           00:00 na volta 1. setInterval também continua rodando sozinho
+           em navegador antigo de TV, sem depender de quadro de animação.
+           Ele só para ao encerrar, voltar ou terminar o treino. */
         function startTicking(){
-          stopTicking();
+          if (state.tickId) return;
           state.tickId = setInterval(tick, 100);
         }
         function stopTicking(){
@@ -875,34 +902,37 @@
           renderTimer();
         }
 
+        /* A troca de fase acontece primeiro e o bip vem depois: mesmo se
+           o som falhar no navegador antigo da TV, a nova fase já entrou
+           e a contagem dela já está correndo. */
         function advancePhase(){
           if (state.phase === "prep") {
-            beepStrong();
             setPhase("work", workSecTotal());
+            beepStrong();
           } else if (state.phase === "work") {
             if (state.round >= state.cfg.rounds) {
               finishWorkout();
             } else if (restSecTotal() > 0) {
-              beepStrong();
               setPhase("rest", restSecTotal());
-            } else {
               beepStrong();
+            } else {
               state.round += 1;
               setPhase("work", workSecTotal());
+              beepStrong();
             }
           } else if (state.phase === "rest") {
-            beepStrong();
             state.round += 1;
             setPhase("work", workSecTotal());
+            beepStrong();
           }
         }
 
         function finishWorkout(){
           stopTicking();
           state.phase = "done";
-          beepFinish();
           renderTimer();
           state.doneTimer = setTimeout(function(){ goIdle(); }, 6000);
+          beepFinish();
         }
 
         function phaseLabel(){
