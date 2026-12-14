@@ -487,7 +487,7 @@
             <div class="steppers" data-group="rest">
               <div class="stepper">
                 <button type="button" class="step-btn" data-key="restMin" data-dir="-1" aria-label="Diminuir minutos do descanso">−</button>
-                <div class="step-val" id="val-restMin">1</div>
+                <div class="step-val" id="val-restMin">0</div>
                 <button type="button" class="step-btn" data-key="restMin" data-dir="1" aria-label="Aumentar minutos do descanso">+</button>
                 <div class="unit">min</div>
               </div>
@@ -548,7 +548,7 @@
         <div class="progress-track"><div class="progress-fill prep" id="progress-fill"></div></div>
         <div class="timer-meta">
           <div id="meta-left">Trabalho <strong>10:00</strong></div>
-          <div id="meta-right">Descanso <strong>01:00</strong></div>
+          <div id="meta-right">Descanso <strong>00:00</strong></div>
         </div>
         <div class="timer-controls">
           <button type="button" class="btn-pause" id="btn-pause">Pausar</button>
@@ -563,25 +563,41 @@
         "use strict";
 
         var PREP_SEC = 10;
+        /* Tempo que a tela de fim (FIM! + bip forte) fica na TV depois
+           que o treino termina sozinho, nos três modos, antes de voltar
+           automaticamente para a tela inicial das propagandas em tela
+           cheia, a mesma fila grande. Não volta instantaneamente no
+           zero, para a turma ver que acabou, e ninguém precisa apertar
+           Encerrar. Apertar Encerrar ou Voltar antes disso volta na
+           hora, como sempre, porque os dois cancelam esta espera. */
+        var DONE_HOLD_MS = 10000;
 
+        /* O descanso (intervalo) começa sempre zerado, 00:00, nos três
+           modos: a maioria dos treinos não usa intervalo. Quando
+           precisar, aumenta na configuração, de 5 em 5 segundos como
+           já funciona. Com o descanso zerado o treino não trava nem
+           fica preso numa fase de descanso de zero: ao acabar uma
+           volta ele pula direto para a próxima, ou para o fim na
+           última (advancePhase só entra no descanso se ele for maior
+           que zero). */
         var MODES = {
           amrap: {
             label: "AMRAP", dir: "down",
             desc: "Cronômetro regressivo. O relógio conta para baixo em cada volta, com descanso entre elas.",
             workHint: "Tempo total de cada volta, contando para baixo",
-            defaults: { workMin:10, workSec:0, restMin:1, restSec:0, rounds:1 }
+            defaults: { workMin:10, workSec:0, restMin:0, restSec:0, rounds:1 }
           },
           fortime: {
             label: "FOR TIME", dir: "up",
             desc: "Cronômetro progressivo. O relógio conta para cima até o tempo de trabalho de cada volta.",
             workHint: "Tempo de trabalho de cada volta, contando para cima",
-            defaults: { workMin:15, workSec:0, restMin:1, restSec:0, rounds:1 }
+            defaults: { workMin:15, workSec:0, restMin:0, restSec:0, rounds:1 }
           },
           interval: {
             label: "INTERVAL", dir: "down",
             desc: "Cronômetro regressivo. Trabalho e descanso se alternam pelo número de voltas escolhido.",
             workHint: "Duração de cada volta de trabalho",
-            defaults: { workMin:2, workSec:0, restMin:1, restSec:0, rounds:5 }
+            defaults: { workMin:2, workSec:0, restMin:0, restSec:0, rounds:5 }
           }
         };
 
@@ -601,7 +617,7 @@
         var state = {
           view: "idle",
           mode: "amrap",
-          cfg: { workMin:10, workSec:0, restMin:1, restSec:0, rounds:1 },
+          cfg: { workMin:10, workSec:0, restMin:0, restSec:0, rounds:1 },
           phase: "prep",
           round: 1,
           paused: false,
@@ -956,6 +972,7 @@
         function startWorkout(){
           ensureAudio();
           if (workSecTotal() < 10) return;
+          if (state.doneTimer) { clearTimeout(state.doneTimer); state.doneTimer = null; }
           state.round = 1;
           state.paused = false;
           els.btnPause.textContent = "Pausar";
@@ -1040,8 +1057,19 @@
         function finishWorkout(){
           stopTicking();
           state.phase = "done";
+          state.paused = false;
+          els.pausedBanner.classList.remove("on");
           renderTimer();
-          state.doneTimer = setTimeout(function(){ goIdle(); }, 6000);
+          /* Anúncio de fim por cerca de 10 segundos e retorno automático
+             para as propagandas em tela cheia, sem apertar Encerrar.
+             A conferência de fase e tela garante que, se alguém apertar
+             Encerrar ou Voltar antes e já tiver começado outro treino,
+             esta espera antiga não derruba o treino novo. */
+          if (state.doneTimer) { clearTimeout(state.doneTimer); state.doneTimer = null; }
+          state.doneTimer = setTimeout(function(){
+            state.doneTimer = null;
+            if (state.phase === "done" && state.view === "timer") { goIdle(); }
+          }, DONE_HOLD_MS);
           beepFinish();
         }
 
